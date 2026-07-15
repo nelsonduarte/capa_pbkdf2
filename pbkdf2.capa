@@ -126,13 +126,20 @@ pub fun derive(password: String, salt: List<Int>, iterations: Int, dk_len: Int) 
 /// the password-check path, so its run time must not leak how many
 /// leading bytes matched (CWE-208).
 ///
-/// Returns false whenever the derived key and `expected` differ. A
-/// degenerate `iterations <= 0` yields an empty derived key, which
-/// fails the length check against any non-empty `expected`, so a broken
-/// parameter cannot accidentally accept. Note that an empty `expected`
-/// trivially matches an empty derivation; treat an empty stored key as
-/// invalid upstream.
+/// FAIL CLOSED: returns false outright when there is nothing to verify
+/// against, i.e. `expected` is empty or `iterations <= 0`. An empty
+/// stored key would otherwise re-derive an empty key and trivially
+/// "match", accepting ANY password; this guard makes such a degenerate
+/// input a hard reject instead of a silent accept. A real, non-empty
+/// stored key is unaffected and verifies exactly as before.
+///
+/// LENGTH SHARP EDGE: the comparison covers exactly `expected.length()`
+/// bytes. The caller MUST store a FULL-LENGTH key derived with the SAME
+/// iteration count; a short `expected` only checks that many leading
+/// bytes and weakens the check proportionally (see SECURITY.md).
 pub fun verify(password: List<Int>, salt: List<Int>, iterations: Int, expected: List<Int>) -> Bool
+    if iterations <= 0 or expected.length() <= 0
+        return false
     let derived = pbkdf2_sha256(password, salt, iterations, expected.length())
     return bytes_equal(derived, expected)
 

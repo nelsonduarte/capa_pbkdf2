@@ -1,5 +1,32 @@
 # Security
 
+## Using `verify` safely (read before storing keys)
+
+`verify(password, salt, iterations, expected)` re-derives a key of
+**exactly `expected.length()` bytes** and constant-time-compares it to
+`expected`. The comparison length is taken from the stored key, which
+has two consequences you must design around:
+
+- **Store a FULL-LENGTH key, derived with the SAME iteration count.**
+  `verify` only checks as many bytes as `expected` holds. A **short**
+  `expected` checks only that many leading bytes and weakens the check
+  in proportion: a 1-byte stored key is roughly a 1-in-256 check (a
+  measured 2/256 wrong passwords passed a 1-byte check), a 2-byte key
+  1-in-65536, and so on. Use a full-width key (32 bytes for
+  HMAC-SHA256) so the check has full strength. Verifying with a
+  different iteration count than the key was derived under always
+  rejects.
+
+- **An EMPTY stored key is rejected outright (fail closed).** If
+  `expected` is empty (or `iterations <= 0`), `verify` returns `false`
+  for **any** password. Length is taken from `expected`, so an empty
+  stored key would otherwise re-derive an empty key and trivially
+  "match", accepting every password (the classic fail-open password
+  check). This library rejects that case in code rather than leaving it
+  to a caller caveat, but you should still never store an empty key: an
+  empty stored key means every login attempt fails, which is a bug in
+  your provisioning, not a safe state.
+
 ## Verifying the signature of a release
 
 Published release tags are GPG-signed. The publisher's key:

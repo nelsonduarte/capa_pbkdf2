@@ -119,6 +119,14 @@ its run time leaks the length of the matching prefix (CWE-208);
 `bytes_equal` XORs every byte pair and OR-accumulates across the whole
 input with no early return. Always verify a password this way.
 
+> **`verify` compares exactly `expected.length()` bytes.** The caller
+> **MUST** store a **full-length** key derived with the **same iteration
+> count**, and pass it whole as `expected`. A **short** `expected` only
+> checks that many leading bytes, so the check is weakened in proportion
+> to how much you truncated (a 1-byte `expected` is a ~1-in-256 check).
+> An **empty** `expected` is rejected outright (`verify` returns `false`
+> for any password): see [Error posture](#error-posture).
+
 > **Byte contract (read this if you pass `List<Int>` directly).** Every
 > element of a byte input **must be in `0..255`**. A value outside that
 > range is **silently masked to its low 8 bits** (`x & 0xFF`) by the
@@ -131,12 +139,16 @@ input with no early return. Always verify a password this way.
 `pbkdf2_sha256` requires `iterations >= 1` and `dk_len >= 1`. If either
 is `<= 0` it returns an **empty list** rather than trapping: a caller
 that passes a degenerate parameter gets a defined, backend-identical
-result instead of a partial key dressed up as valid. `verify` folds this
-in safely: a degenerate `iterations <= 0` yields an empty derived key,
-which fails the length check against any non-empty `expected`, so a
-broken parameter cannot accidentally accept. (An empty `expected`
-trivially matches an empty derivation; treat an empty stored key as
-invalid upstream.)
+result instead of a partial key dressed up as valid.
+
+`verify` **fails closed**: it returns `false` outright when `expected`
+is empty or `iterations <= 0`, so a degenerate parameter can never
+accept. This matters because the derivation length is taken from
+`expected`: an **empty** stored key would otherwise re-derive an
+**empty** key that trivially "matches", accepting **any** password (the
+classic fail-open password check). The guard turns that into a hard
+reject in the code, not a caveat the caller has to remember. A real,
+non-empty stored key verifies exactly as before.
 
 ## Implementation notes
 
@@ -182,9 +194,11 @@ backends:
   oracle-checked, plus explicit length assertions.
 - **`derive`:** a UTF-8 password (`café`) hashed over the same bytes as
   the oracle, and shown equal to `pbkdf2_sha256` over `.bytes()`.
-- **`verify`:** correct password accepts; wrong password, wrong salt,
-  wrong iteration count, and a single flipped expected byte all reject;
-  a degenerate `iterations = 0` rejects a real stored key.
+- **`verify`:** correct full-length key accepts; wrong password, wrong
+  salt, wrong iteration count, and a single flipped expected byte all
+  reject; a degenerate `iterations = 0` rejects a real stored key; and
+  an **empty** `expected` is rejected at every iteration count
+  (`c = 4, 0, -1`), so an empty stored key never accepts.
 - **Error posture:** `iterations <= 0` and `dk_len <= 0` both yield an
   empty list.
 

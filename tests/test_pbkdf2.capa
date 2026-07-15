@@ -123,9 +123,21 @@ fun main(stdio: Stdio)
     t.eq_int(stdio, "dklen_neg_empty",
         pbkdf2_sha256(password, salt, 1, 0 - 1).length(), 0)
     // A degenerate iteration count cannot accidentally accept a real
-    // (non-empty) stored key: the empty derivation fails the length
-    // check inside the constant-time compare.
+    // (non-empty) stored key: the guard rejects iterations <= 0 outright,
+    // and the empty derivation would fail the length check anyway.
     t.eq_bool(stdio, "verify_degenerate_iters",
         verify(vpass, vsalt, 0, stored), false)
+
+    // FAIL CLOSED: an empty `expected` must reject ANY password, at every
+    // iteration count. Without the guard, dk_len = 0 derives an empty key
+    // and bytes_equal([], []) is true, so verify(pw, salt, c, []) would
+    // accept everything (the classic fail-open password check).
+    let empty: List<Int> = []
+    t.eq_bool(stdio, "verify_empty_expected_c4",
+        verify(vpass, vsalt, 4, empty), false)
+    t.eq_bool(stdio, "verify_empty_expected_c0",
+        verify(vpass, vsalt, 0, empty), false)
+    t.eq_bool(stdio, "verify_empty_expected_cneg",
+        verify(vpass, vsalt, 0 - 1, empty), false)
 
     t.finish(stdio)
