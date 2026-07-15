@@ -1,0 +1,50 @@
+// example.capa
+//
+// Derive a key from a password and salt with PBKDF2-HMAC-SHA256, print
+// it as hex, then verify a candidate password in constant time. The
+// library itself is pure (no capabilities at all); the only capability
+// here is the example's own Stdio, used to print. The derivation never
+// touches it.
+//
+// Run from the repository root:
+//
+//     capa --run example.capa
+//     capa --wasm --run example.capa   # byte-identical output
+
+import capa_pbkdf2.pbkdf2
+
+fun main(stdio: Stdio)
+    let password = "correct horse battery staple"
+    // A real salt is random and stored alongside the derived key; here
+    // it is a fixed label so the example output is deterministic.
+    let salt = "example-salt".bytes()
+    // Small iteration count so the example runs fast on both backends
+    // (the Wasm backend does not free memory across a run, so a
+    // production-scale count would overflow its default cap here).
+    // Production password hashing wants a far larger count (hundreds of
+    // thousands for HMAC-SHA256).
+    let iterations = 100
+    let dk_len = 32
+
+    let key = pbkdf2_sha256_hex(password.bytes(), salt, iterations, dk_len)
+    stdio.println("password:   ${password}")
+    stdio.println("iterations: ${iterations}")
+    stdio.println("dk_len:     ${dk_len}")
+    stdio.println("derived:    ${key}")
+
+    // The stored key (raw bytes) that a login check compares against.
+    let stored = pbkdf2_sha256(password.bytes(), salt, iterations, dk_len)
+
+    // A correct password re-derives the same key and verifies. `verify`
+    // compares in CONSTANT TIME, so its run time does not leak how many
+    // leading bytes of the derived key matched.
+    if verify(password.bytes(), salt, iterations, stored)
+        stdio.println("verify ok:  correct password accepted")
+    else
+        stdio.println("verify ok:  UNEXPECTED reject")
+
+    // A wrong password derives a different key and is rejected.
+    if verify("wrong password".bytes(), salt, iterations, stored)
+        stdio.println("verify bad: UNEXPECTED accept")
+    else
+        stdio.println("verify bad: wrong password rejected")

@@ -1,0 +1,30 @@
+# capa_pbkdf2 package manifest. PBKDF2-HMAC-SHA256 (RFC 8018), a pure
+# password-based key derivation function with zero capabilities: no Fs,
+# Net, Env, Time, Rand or Unsafe anywhere. `capa --manifest` proves the
+# empty surface.
+#
+# capa_hash is a RUNTIME dependency: this library composes its
+# HMAC-SHA256 (the PRF for PBKDF2) and its constant-time `bytes_equal`
+# (the password-check comparison). It is itself pure, so depending on it
+# adds no capability. It is pinned to its published v0.1.2 tag with the
+# publisher verify_key, so `capa install` enforces the full supply-chain
+# check (lockfile SHA + GPG tag signature + SLSA L2 provenance) on it.
+#
+# capa_test is a dev-dependency, resolved only when this repository is
+# itself the install root (running its own tests), never when
+# capa_pbkdf2 is consumed downstream.
+
+[package]
+name = "capa_pbkdf2"
+version = "0.1.0"
+capa = ">=1.1.0"
+
+[dependencies.capa_hash]
+git = "https://github.com/nelsonduarte/capa_hash"
+tag = "v0.1.2"
+verify_key = "6C1D222D491FB88031E041A536CFB426101AA24B"
+
+[dev-dependencies.capa_test]
+git = "https://github.com/nelsonduarte/capa_test"
+tag = "v0.1.0"
+verify_key = "6C1D222D491FB88031E041A536CFB426101AA24B"

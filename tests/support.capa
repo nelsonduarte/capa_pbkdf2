@@ -1,0 +1,28 @@
+// tests/support.capa
+//
+// Small helpers shared by the suites. Expected PBKDF2 outputs are given
+// as lowercase hex (as computed by the Python oracle, see below), so
+// the tests render the derived byte list to hex and compare strings.
+
+import capa_hash.tables
+
+/// Render a derived byte list as lowercase hex, so a derived key can be
+/// compared against the oracle's hex string with `eq_str`. Delegates to
+/// capa_hash's `to_hex`.
+pub fun hex(bytes: List<Int>) -> String
+    return to_hex(bytes)
+
+/// Copy `bytes`, flipping the low bit of the last element. Used to build
+/// a single-byte-tampered expected key for the verify test (the backends
+/// do not lower `xs[i] = v`, so this rebuilds the list instead).
+pub fun flip_last(bytes: List<Int>) -> List<Int>
+    let out: List<Int> = []
+    let n = bytes.length()
+    var i = 0
+    while i < n
+        if i == n - 1
+            out.push((bytes[i] ^ 0x01) & 0xFF)
+        else
+            out.push(bytes[i])
+        i = i + 1
+    return out

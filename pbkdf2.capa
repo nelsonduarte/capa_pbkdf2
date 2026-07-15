@@ -1,0 +1,143 @@
+// capa_pbkdf2.pbkdf2
+//
+// PBKDF2-HMAC-SHA256 (RFC 8018 section 5.2), a pure password-based key
+// derivation function. It COMPOSES capa_hash: HMAC-SHA256 is the
+// pseudorandom function (PRF), and the constant-time `bytes_equal` is
+// the comparison in the password-check path. No capabilities, no
+// Unsafe: bytes in, bytes out.
+//
+//   DK = T_1 || T_2 || ... || T_len   (truncated to dk_len bytes)
+//   T_i = U_1 xor U_2 xor ... xor U_c
+//   U_1 = HMAC(password, salt || INT(i))
+//   U_j = HMAC(password, U_(j-1))
+//
+// where INT(i) is the 4-octet big-endian encoding of the 1-based block
+// index i, and c is the iteration count. The PRF here is HMAC-SHA256,
+// so each block T_i is 32 bytes (hLen = 32).
+//
+// The deliberate cost of PBKDF2 is `iterations`: each output block runs
+// the PRF `iterations` times, chained. Pick a count large enough that a
+// single derivation is slow for an attacker (tens of thousands and up
+// in production); the tests here use small counts only to stay fast.
+
+import capa_hash.hmac
+import capa_hash.verify
+import capa_hash.tables
+
+// The PRF is HMAC-SHA256, so every derived block T_i is 32 bytes wide
+// (hLen = 32). Block widths follow the PRF output directly, so no
+// constant is needed.
+
+/// The 4-octet big-endian encoding of a block index (INT(i) in RFC
+/// 8018). The index is small and public; this never overflows i64.
+fun int_be(i: Int) -> List<Int>
+    return [
+        (i >> 24) & 0xFF,
+        (i >> 16) & 0xFF,
+        (i >> 8) & 0xFF,
+        i & 0xFF
+    ]
+
+/// Build `salt || INT(i)`, the message the first PRF call of block i
+/// runs over. Salt bytes are masked to 8 bits per the byte contract.
+fun salt_block(salt: List<Int>, i: Int) -> List<Int>
+    let out: List<Int> = []
+    for byte in salt
+        out.push(byte & 0xFF)
+    for byte in int_be(i)
+        out.push(byte)
+    return out
+
+/// XOR two equal-length byte lists into a fresh list. Both operands are
+/// PRF outputs (already 0..255), but each result byte is re-masked for
+/// safety and backend parity.
+fun xor_bytes(a: List<Int>, b: List<Int>) -> List<Int>
+    let out: List<Int> = []
+    var i = 0
+    let n = a.length()
+    while i < n
+        out.push((a[i] ^ b[i]) & 0xFF)
+        i = i + 1
+    return out
+
+/// Compute one output block T_i = U_1 xor ... xor U_c, where
+/// U_1 = HMAC(password, salt || INT(i)) and U_j = HMAC(password,
+/// U_(j-1)). `iterations` is assumed >= 1 (the public entry point
+/// guards it).
+fun block(password: List<Int>, salt: List<Int>, iterations: Int, i: Int) -> List<Int>
+    var u = hmac_sha256_bytes(password, salt_block(salt, i))
+    var t = u
+    var j = 1
+    while j < iterations
+        u = hmac_sha256_bytes(password, u)
+        t = xor_bytes(t, u)
+        j = j + 1
+    return t
+
+/// Copy the first `n` bytes of `xs` (its final truncation to dk_len).
+fun take(xs: List<Int>, n: Int) -> List<Int>
+    let out: List<Int> = []
+    var i = 0
+    while i < n
+        out.push(xs[i])
+        i = i + 1
+    return out
+
+/// PBKDF2 with HMAC-SHA256 as the PRF (RFC 8018 section 5.2). Runs
+/// `iterations` rounds of the PRF per output block and returns `dk_len`
+/// derived bytes.
+///
+/// ERROR POSTURE: `iterations` and `dk_len` must both be >= 1. If
+/// either is <= 0 the function returns an EMPTY list rather than
+/// trapping, so a caller that passes a degenerate parameter gets a
+/// defined, backend-identical result (never a key of the "wrong" size
+/// dressed up as valid). Callers that treat any short/empty derived key
+/// as a hard error stay safe; the `verify` helper below rejects an
+/// empty result against any non-empty expected value.
+///
+/// BYTE CONTRACT: each element of `password` and `salt` must be in
+/// 0..255. Out-of-range elements are silently masked to 8 bits
+/// (`& 0xFF`) by the underlying HMAC and by `salt_block`, identically
+/// on both backends. For text, use `derive` (which UTF-8-encodes) or
+/// pass `String.bytes()`.
+pub fun pbkdf2_sha256(password: List<Int>, salt: List<Int>, iterations: Int, dk_len: Int) -> List<Int>
+    if iterations <= 0 or dk_len <= 0
+        return []
+    let out: List<Int> = []
+    var i = 1
+    // Each block contributes HLEN (32) bytes; keep deriving blocks
+    // until we have at least dk_len bytes, then truncate.
+    while out.length() < dk_len
+        for byte in block(password, salt, iterations, i)
+            out.push(byte)
+        i = i + 1
+    return take(out, dk_len)
+
+/// Convenience wrapper: derive a key from a String password (its UTF-8
+/// bytes) and a byte `salt`. Identical to `pbkdf2_sha256` over
+/// `password.bytes()`.
+pub fun derive(password: String, salt: List<Int>, iterations: Int, dk_len: Int) -> List<Int>
+    return pbkdf2_sha256(password.bytes(), salt, iterations, dk_len)
+
+/// Verify a candidate password against a previously derived key. The
+/// output length is taken from `expected`, the key is re-derived under
+/// the same salt and iteration count, and the two are compared in
+/// CONSTANT TIME with capa_hash's `bytes_equal` (never `==`): this is
+/// the password-check path, so its run time must not leak how many
+/// leading bytes matched (CWE-208).
+///
+/// Returns false whenever the derived key and `expected` differ. A
+/// degenerate `iterations <= 0` yields an empty derived key, which
+/// fails the length check against any non-empty `expected`, so a broken
+/// parameter cannot accidentally accept. Note that an empty `expected`
+/// trivially matches an empty derivation; treat an empty stored key as
+/// invalid upstream.
+pub fun verify(password: List<Int>, salt: List<Int>, iterations: Int, expected: List<Int>) -> Bool
+    let derived = pbkdf2_sha256(password, salt, iterations, expected.length())
+    return bytes_equal(derived, expected)
+
+/// Derive a key and render it as lowercase hex, two chars per byte.
+/// A thin convenience over `pbkdf2_sha256` using capa_hash's `to_hex`;
+/// handy for storing or printing a derived key.
+pub fun pbkdf2_sha256_hex(password: List<Int>, salt: List<Int>, iterations: Int, dk_len: Int) -> String
+    return to_hex(pbkdf2_sha256(password, salt, iterations, dk_len))

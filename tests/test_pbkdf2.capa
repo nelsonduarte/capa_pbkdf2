@@ -1,0 +1,131 @@
+// tests/test_pbkdf2.capa
+//
+// PBKDF2-HMAC-SHA256 against Python's hashlib oracle
+// (`hashlib.pbkdf2_hmac('sha256', password, salt, iterations, dklen)`),
+// including the well-known RFC PBKDF2-HMAC-SHA256 vectors at c=1 and
+// c=2. Expected values were generated OUTSIDE this repository with a
+// scratch Python script (see tools/pbkdf2_ref.py) and are asserted here
+// byte-exact, on both backends.
+//
+// Iteration counts are kept small (1, 2, 4). The Wasm backend bump-
+// allocates without freeing across a program run, so a large iteration
+// count (the standard c=4096 vectors) overflows the fixed 16 MiB
+// `capa test` memory cap; those higher counts are validated by the
+// Python oracle and by `capa --wasm --run --wasm-memory-cap` out of
+// band (see README). The block-concatenation path is exercised here by
+// dk_len values that span more than one 32-byte PRF block (64 and 40)
+// and by a truncation inside the first block (20), all at low counts.
+
+import capa_test.testing
+import capa_pbkdf2.pbkdf2
+import support
+
+fun main(stdio: Stdio)
+    let t = tester()
+
+    let password = "password".bytes()
+    let salt = "salt".bytes()
+
+    // Standard RFC vector: P="password", S="salt", c=1, dkLen=32.
+    t.eq_str(stdio, "vec_c1_dk32",
+        hex(pbkdf2_sha256(password, salt, 1, 32)),
+        "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
+
+    // Standard RFC vector: c=2, dkLen=32. Exercises the U_1 xor U_2 chain.
+    t.eq_str(stdio, "vec_c2_dk32",
+        hex(pbkdf2_sha256(password, salt, 2, 32)),
+        "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43")
+
+    // dkLen=64 == exactly two full PRF blocks (oracle-checked). The
+    // first 32 bytes match vec_c2_dk32; the next 32 are the second
+    // block, proving block T_2 concatenates correctly.
+    t.eq_str(stdio, "vec_c2_dk64",
+        hex(pbkdf2_sha256(password, salt, 2, 64)),
+        "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43830651afcb5c862f0b249bd031f7a67520d136470f5ec271ece91c07773253d9")
+
+    // dkLen=40 spans two blocks and truncates inside the second
+    // (block concatenation + mid-block truncation), oracle-checked.
+    t.eq_str(stdio, "vec_c2_dk40",
+        hex(pbkdf2_sha256(password, salt, 2, 40)),
+        "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43830651afcb5c862f")
+
+    // dkLen=20 truncates inside the first block (oracle-checked).
+    t.eq_str(stdio, "vec_c1_dk20",
+        hex(pbkdf2_sha256(password, salt, 1, 20)),
+        "120fb6cffcf8b32c43e7225256c4f837a86548c9")
+
+    // Longer password and salt, c=4, dkLen=40 (two blocks, mid-block
+    // truncation), oracle-checked.
+    t.eq_str(stdio, "vec_long_c4_dk40",
+        hex(pbkdf2_sha256(
+            "passwordPASSWORDpassword".bytes(),
+            "saltSALTsaltSALTsaltSALTsaltSALTsalt".bytes(),
+            4, 40)),
+        "420789272fa094b8d87841e9e36ad173e3fbb3855ef99e286c3b22efd72401e1f048e23f3c28d5e4")
+
+    // Length of the derived key is exactly dk_len, including a length
+    // that is not a multiple of the 32-byte block.
+    t.eq_int(stdio, "len_dk32", pbkdf2_sha256(password, salt, 1, 32).length(), 32)
+    t.eq_int(stdio, "len_dk40", pbkdf2_sha256(password, salt, 1, 40).length(), 40)
+    t.eq_int(stdio, "len_dk20", pbkdf2_sha256(password, salt, 1, 20).length(), 20)
+
+    // ---- derive: UTF-8-encode the password, then PBKDF2 ----
+
+    // café (UTF-8: 63 61 66 c3 a9) with a byte salt, c=4, dkLen=32.
+    t.eq_str(stdio, "derive_utf8",
+        hex(derive("café", "NaCl".bytes(), 4, 32)),
+        "ac499c4ae07dfdf234efd6810f5a5b122c31e728ad82430b6332387d53183e4e")
+    // derive agrees with pbkdf2_sha256 over the same UTF-8 bytes.
+    t.eq_str(stdio, "derive_eq_bytes",
+        hex(derive("café", "NaCl".bytes(), 4, 32)),
+        hex(pbkdf2_sha256("café".bytes(), "NaCl".bytes(), 4, 32)))
+
+    // The hex convenience matches manual to_hex of the byte form.
+    t.eq_str(stdio, "hex_helper",
+        pbkdf2_sha256_hex(password, salt, 1, 32),
+        "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
+
+    // ---- verify: the constant-time password-check path ----
+
+    let vpass = "hunter2".bytes()
+    let vsalt = "somesalt".bytes()
+    let stored = pbkdf2_sha256(vpass, vsalt, 4, 32)
+    // The stored key matches its oracle value.
+    t.eq_str(stdio, "verify_stored",
+        hex(stored),
+        "5ef432e2df79bf28315044771cbd7853024efd0aae328df410589fc3acfbe243")
+    // Correct password verifies.
+    t.eq_bool(stdio, "verify_ok",
+        verify(vpass, vsalt, 4, stored), true)
+    // Wrong password does not.
+    t.eq_bool(stdio, "verify_wrong_pass",
+        verify("hunter3".bytes(), vsalt, 4, stored), false)
+    // Wrong salt does not.
+    t.eq_bool(stdio, "verify_wrong_salt",
+        verify(vpass, "othersalt".bytes(), 4, stored), false)
+    // Wrong iteration count does not.
+    t.eq_bool(stdio, "verify_wrong_iters",
+        verify(vpass, vsalt, 2, stored), false)
+    // A tampered expected byte does not (last byte's low bit flipped).
+    t.eq_bool(stdio, "verify_tampered",
+        verify(vpass, vsalt, 4, flip_last(stored)), false)
+
+    // ---- error posture ----
+
+    // iterations <= 0 -> empty derived key.
+    t.eq_int(stdio, "iters_zero_empty",
+        pbkdf2_sha256(password, salt, 0, 32).length(), 0)
+    t.eq_int(stdio, "iters_neg_empty",
+        pbkdf2_sha256(password, salt, 0 - 5, 32).length(), 0)
+    // dk_len <= 0 -> empty derived key.
+    t.eq_int(stdio, "dklen_zero_empty",
+        pbkdf2_sha256(password, salt, 1, 0).length(), 0)
+    t.eq_int(stdio, "dklen_neg_empty",
+        pbkdf2_sha256(password, salt, 1, 0 - 1).length(), 0)
+    // A degenerate iteration count cannot accidentally accept a real
+    // (non-empty) stored key: the empty derivation fails the length
+    // check inside the constant-time compare.
+    t.eq_bool(stdio, "verify_degenerate_iters",
+        verify(vpass, vsalt, 0, stored), false)
+
+    t.finish(stdio)
