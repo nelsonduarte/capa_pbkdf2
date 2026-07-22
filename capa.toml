@@ -16,8 +16,159 @@
 
 [package]
 name = "capa_pbkdf2"
-version = "0.1.0"
-capa = ">=1.1.0"
+
+# NO CONSUMER PINS THIS PACKAGE, and that was checked rather than
+# assumed, because every other adoption in this fleet had one and the
+# absence is the finding here. The registry index carries 18 packages
+# and none of them names capa_pbkdf2 in a dependency; none of the 42
+# repositories on this machine declares it in a capa.toml or capa.lock
+# either. Outside its own listing in the registry index and on the
+# generated website page, the only mention of it anywhere is in
+# capa_hash's release.yml, which names this package as one of ITS seven
+# consumers. So the version bump and the floor below
+# disturb nothing downstream, and there is no consumer lockfile to
+# reason about. The direction of the one real edge is worth stating
+# plainly: capa_hash is BELOW this package, never above it.
+version = "0.2.0"
+
+# THE FLOOR, established here by running released binaries against a
+# tarball of this tree in a directory with no siblings, rather than by
+# inheriting a sibling's argument. It declared `>=1.1.0`, which was not
+# merely untested but FALSE.
+#
+#   1.16.0, 1.17.0  `capa --check example.capa` exits 1 with "cannot
+#                   resolve 'import capa_pbkdf2.pbkdf2'", having tried
+#                   capa_pbkdf2/pbkdf2.capa and vendor/capa_pbkdf2/
+#                   pbkdf2.capa under the extracted root. PR #85 (capa
+#                   1.18.0) made `[package].name` map to the project
+#                   root; below it, a package that imports itself by
+#                   name inside an extracted `capa_pbkdf2-v<tag>/`
+#                   resolves to nothing.
+#   1.18.0          Both `capa --check` calls pass, and `capa test` then
+#                   reports "1 test(s): 0 passed, 1 failed" with
+#                   "unrecognized arguments: -m". Under PyInstaller the
+#                   runner spawned `sys.executable -m capa`, and a
+#                   frozen binary is not a Python interpreter. 1.18.1 is
+#                   the first release whose binary can run the suite at
+#                   all.
+#
+# So >=1.18.1, the oldest compiler that completes the flow the README
+# documents. Narrowing the toolchain is a real change, hence 0.1.0 ->
+# 0.2.0.
+#
+# WHAT CARRIES IT, PRECISELY. example.capa carries it, by way of its
+# `import capa_pbkdf2.pbkdf2`. It is NOT carried by the library head:
+# `capa --check pbkdf2.capa` reports "ok (40 items, 846 expressions
+# typed, 393 bindings)" on 1.16.0, byte-identical on 1.18.1, even though
+# its import closure runs through vendor/capa_hash/hmac.capa and that
+# module self-imports `capa_hash.sha256` and `capa_hash.tables`. A
+# vendored package's self-import resolves at
+# `<root>/vendor/capa_hash/<mod>.capa`, a path the pre-#85 resolver
+# already tried, so capa_hash's own floor argument (which bit its
+# LIBRARY, not merely its example) does not transfer to a consumer.
+# Depending on capa_hash does not raise this package's floor by one
+# release.
+#
+# tests/ self-imports the same way and would fail identically, but that
+# failure is MASKED below 1.18.1 and the masking is worth recording:
+# `capa test` on 1.16.0 and 1.17.0 dies in the RUNNER, on the `-m`
+# defect, before any module is resolved. So the self-import evidence
+# above comes from example.capa alone, and tests/ only becomes
+# observable at 1.18.1, where it passes. Reading `capa test` as the
+# self-import witness would have been reading the wrong error.
+capa = ">=1.18.1"
+
+# THE CEILING. `max` bounds every capability reachable from a checked
+# entry point, INCLUDING through the dependencies, and it is what a
+# consumer of this library would inherit as a machine-checked bound
+# rather than as a paragraph of README.
+#
+# Stdio and nothing else. The library is pure; the single Stdio is
+# example.capa's own printing. Measured on the released 1.18.1 against a
+# tarball of this tree, by reading output rather than exit codes:
+#
+#   * A `pub fun load_key_file(fs: Fs, path: String) -> Result<String,
+#     IoError>` added to pbkdf2.capa is ACCEPTED by `capa --check`: "ok
+#     (41 items, 849 expressions typed, 395 bindings)" against
+#     "40 items, 846 expressions typed, 393 bindings" without it. It
+#     would ship. `capa --check-capabilities` refuses it by name, from
+#     both entries: "package 'capa_pbkdf2' declares max=['Stdio'] but
+#     its own code introduces 'Fs'".
+#
+#   * THE SAME DEFECT PLANTED INSIDE THE DEPENDENCY IS ALSO CAUGHT,
+#     which is the strongest reason a package composing someone else's
+#     crypto wants a ceiling at all. An `Fs`-taking function added to
+#     vendor/capa_hash/hmac.capa gives "package 'capa_pbkdf2' declares
+#     max=['Stdio'] but dependency 'capa_hash' introduces 'Fs' (via
+#     capa_pbkdf2 -> capa_hash)". The bound is over the product, not
+#     over this repository's own two files, so a future re-pin that
+#     widened capa_hash's authority would redden the release here.
+#
+#     Reaching that measurement took CAPA_NO_VERIFY=1, because editing a
+#     vendored tree is refused first: "vendored dependency 'capa_hash'
+#     is at the locked commit 449488a... but its working tree has
+#     uncommitted changes". That refusal is a second, independent layer
+#     and it fired without being asked for.
+#
+#   * The closure boundary was MEASURED, not reasoned about. The same
+#     defect placed in example.capa instead leaves
+#     `capa --check-capabilities pbkdf2.capa` at exit 0, "OK - every
+#     declared capability ceiling holds", while example.capa exits 1.
+#     The command covers the import closure of the entry it is given, so
+#     BOTH top-level modules are ceiling entries and neither covers the
+#     other.
+#
+#   * `max = []` was measured too: it leaves pbkdf2.capa at "OK" and
+#     refuses example.capa with "declares max=[] but its own code
+#     introduces 'Stdio'". example.capa is a module the README tells
+#     readers to run with `capa --run`, so an empty ceiling would either
+#     drop it from the release checks or ship a package whose documented
+#     command fails.
+#
+#   * Declaring NO ceiling at all, which is what v0.1.0 ships, was
+#     measured last and is the reason this table exists: on both modules
+#     `capa --check-capabilities` prints "no package declares a
+#     [capabilities] ceiling; nothing to verify" and exits 0. A release
+#     step that always passes having inspected nothing is worse than an
+#     absent one, because the log reads like evidence.
+[capabilities]
+max = ["Stdio"]
+
+# THE DEPENDENCY PIN IS EXACT AND IS DELIBERATELY NOT MOVED. capa_hash
+# v0.1.2 is the tag published BEFORE that repository corrected its own
+# `>=1.1.0` floor to `>=1.18.1`, so the vendored manifest still carries
+# the false one. That changes nothing here, and the reason is worth
+# stating because "my dependency declares a false floor" sounds like it
+# should:
+#
+#   * `capa install` clones a tag pin by exact tag and checks it against
+#     the commit in capa.lock (449488a). Nothing floats, and a new tag
+#     upstream does not reach this package until it re-pins.
+#   * A dependency's floor is a WARNING and only when the running
+#     compiler is BELOW it (capa/pkg/_floor.py). It declares 1.1.0,
+#     which every compiler at or above this package's own 1.18.1 floor
+#     satisfies, so the warning cannot fire. A floor that is too LOW can
+#     only ever UNDER-warn; it cannot mis-warn.
+#   * The mechanism was confirmed reachable rather than assumed absent,
+#     and the measurement pinned down WHICH COMMAND reads it. Forcing
+#     the vendored capa_hash floor to `>=99.0.0` produces, on 1.19.0
+#     under `capa --check-capabilities`, "capa: warning: dependency
+#     'capa_hash' declares capa = '>=99.0.0' ... but this compiler is
+#     1.19.0". The same edit produces NO warning on 1.19.0 under
+#     `capa --check` or `capa test`, because the dependency floor is
+#     read while the package DAG is built and only ceiling composition
+#     builds one; and it produces no warning at all on 1.18.1, the
+#     compiler this package's floor names and the one the clean room
+#     downloads, because dependency floors are read only from 1.19.0
+#     onwards. So on the release path the transitive floor is never
+#     consulted, and nothing in the flow depends on it being right.
+#   * Nothing else in the flow reads it either. The vendored sources are
+#     compiled by the same compiler that compiles this package, and the
+#     [capabilities] ceiling above reaches them, so capa_hash's
+#     authority is DERIVED here rather than taken on its word.
+#
+# Re-pinning to capa_hash v0.2.0 is a separate decision with its own
+# clean-room verification, and it is not made here.
 
 [dependencies.capa_hash]
 git = "https://github.com/nelsonduarte/capa_hash"
