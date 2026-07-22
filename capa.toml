@@ -17,18 +17,23 @@
 [package]
 name = "capa_pbkdf2"
 
-# NO CONSUMER PINS THIS PACKAGE, and that was checked rather than
-# assumed, because every other adoption in this fleet had one and the
-# absence is the finding here. The registry index carries 18 packages
-# and none of them names capa_pbkdf2 in a dependency; none of the 42
-# repositories on this machine declares it in a capa.toml or capa.lock
-# either. Outside its own listing in the registry index and on the
-# generated website page, the only mention of it anywhere is in
-# capa_hash's release.yml, which names this package as one of ITS seven
-# consumers. So the version bump and the floor below
-# disturb nothing downstream, and there is no consumer lockfile to
-# reason about. The direction of the one real edge is worth stating
-# plainly: capa_hash is BELOW this package, never above it.
+# NO CONSUMER PINS THIS PACKAGE ANYWHERE THE SEARCH REACHED, and that
+# was checked rather than assumed, because every other adoption in this
+# fleet had one and the absence is the finding here. The registry index
+# carries 18 packages and none of them names capa_pbkdf2 in a
+# dependency; none of the 43 checkouts under ~/Desktop/repos declares it
+# in a capa.toml or capa.lock either, and the compiler repository does
+# not mention it at all. Outside its own listing in the registry index
+# and on the generated website page, what that search turns up is prose
+# rather than edges: capa_hash's release.yml names this package as one
+# of ITS seven consumers, and capa_toml's guard-pin record cites it as
+# precedent. The scope is worth stating with the finding, since a
+# published package can be pinned by a repository this machine has never
+# seen: what is established is that nothing HERE pins it. So the version
+# bump and the floor below disturb nothing in reach, and there is no
+# consumer lockfile to reason about. The direction of the one real edge
+# is worth stating plainly: capa_hash is BELOW this package, never above
+# it.
 version = "0.2.0"
 
 # THE FLOOR, established here by running released binaries against a
@@ -102,7 +107,13 @@ capa = ">=1.18.1"
 #     max=['Stdio'] but dependency 'capa_hash' introduces 'Fs' (via
 #     capa_pbkdf2 -> capa_hash)". The bound is over the product, not
 #     over this repository's own two files, so a future re-pin that
-#     widened capa_hash's authority would redden the release here.
+#     widened capa_hash's authority IN A MODULE THIS PACKAGE IMPORTS
+#     would redden the release here. The qualifier is measured, not
+#     hedging: the same defect in vendor/capa_hash/verify.capa, which
+#     pbkdf2.capa imports, is refused from both entries, while in
+#     vendor/capa_hash/example.capa, which nothing here imports, it
+#     leaves both entries at "OK". A dependency's unused modules are
+#     outside the closure and so outside the bound.
 #
 #     Reaching that measurement took CAPA_NO_VERIFY=1, because editing a
 #     vendored tree is refused first: "vendored dependency 'capa_hash'
@@ -110,13 +121,38 @@ capa = ">=1.18.1"
 #     uncommitted changes". That refusal is a second, independent layer
 #     and it fired without being asked for.
 #
-#   * The closure boundary was MEASURED, not reasoned about. The same
-#     defect placed in example.capa instead leaves
-#     `capa --check-capabilities pbkdf2.capa` at exit 0, "OK - every
-#     declared capability ceiling holds", while example.capa exits 1.
-#     The command covers the import closure of the entry it is given, so
-#     BOTH top-level modules are ceiling entries and neither covers the
-#     other.
+#   * The closure boundary was MEASURED, not reasoned about, and the
+#     measurement is ASYMMETRIC. The `Fs` defect in pbkdf2.capa above is
+#     refused from BOTH entries. The same defect placed in example.capa
+#     instead leaves `capa --check-capabilities pbkdf2.capa` at exit 0,
+#     "OK - every declared capability ceiling holds", while example.capa
+#     exits 1. The command covers the import closure of the entry it is
+#     given, and example.capa imports pbkdf2.capa, so coverage runs ONE
+#     WAY: the example's entry covers the library, the library's entry
+#     does not cover the example. Saying the two entries fail to cover
+#     each other would state a symmetry the measurement contradicts.
+#
+#     BOTH ARE STILL CEILING ENTRIES, and the one-way direction is the
+#     argument for that rather than against it. The isolated pbkdf2.capa
+#     run is the claim a CONSUMER inherits, because a consumer imports
+#     the library and never the example; reading that claim off the
+#     example's run would be reading a strictly larger closure and
+#     calling it the library's. And the containment is a fact about
+#     today's import graph, not a property of the command: if
+#     example.capa stopped importing the library, the entry that happens
+#     to cover it now would stop. Nothing warns when that happens. A
+#     module in the closure of no entry is checked by no entry, which
+#     was measured too: the same `Fs` function in a root-level module
+#     that neither entry imports leaves both at exit 0 and is refused
+#     only when handed to the command itself.
+#
+#     WHAT THE PAIR DOES NOT BUY, since one-way coverage invites the
+#     opposite conclusion: it does not pin the library to purity. `max`
+#     is declared per PACKAGE, so a `Stdio` acquired by pbkdf2.capa
+#     passes on both entries, being inside the ceiling example.capa
+#     needs. Nothing in this table separates the library's surface from
+#     the example's; `capa --manifest`, named at the top of this file,
+#     is what shows the library taking no capability at all.
 #
 #   * `max = []` was measured too: it leaves pbkdf2.capa at "OK" and
 #     refuses example.capa with "declares max=[] but its own code
