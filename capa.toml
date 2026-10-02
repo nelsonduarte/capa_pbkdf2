@@ -21,7 +21,7 @@ name = "capa_pbkdf2"
 # was checked rather than assumed, because every other adoption in this
 # fleet had one and the absence is the finding here. The registry index
 # carries 18 packages and none of them names capa_pbkdf2 in a
-# dependency; none of the 43 checkouts under ~/Desktop/repos declares it
+# dependency; none of the 43 checkouts on this machine declares it
 # in a capa.toml or capa.lock either, and the compiler repository does
 # not mention it at all. Outside its own listing in the registry index
 # and on the generated website page, what that search turns up is prose
